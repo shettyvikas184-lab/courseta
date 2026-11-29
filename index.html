@@ -21,6 +21,7 @@
       },
     };
   </script>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased selection:bg-indigo-100 selection:text-indigo-800">
 
@@ -781,7 +782,6 @@
     // =========================================================================
     // Change this passcode before deploying publicly!
     const ADMIN_PASSCODE = 'courseta2026';
-
     // When running in the preview environment, __firebase_config & __app_id are injected automatically.
     // When deploying externally (Firebase Hosting, Netlify, Vercel), replace the fallback values below
     // with your own Firebase Project settings from Firebase Console > Project Settings > Your Apps.
@@ -794,6 +794,8 @@
     appId: "1:410331960396:web:b4bb68b5d5963f529750e9",
     measurementId: "G-7VGXYCBZKD"
     };
+    const RAZORPAY_KEY_ID = "rzp_live_U5rIJiR06hOjMm"; // Replace with your Test or Live Key ID
+
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'courseta-production';
     const firebaseConfig = typeof __firebase_config !== 'undefined'
@@ -1510,20 +1512,60 @@
         })
       };
 
-      try {
-        setRegistrationLoading(true);
-        await addDoc(getRegistrationsColRef(), regPayload);
-        openSuccessModal(regPayload);
-        registrationForm.reset();
-        clearReferralCode();
-      } catch (err) {
-        console.error('Failed to save registration:', err);
-        regErrorText.textContent = 'Could not save your registration. Please check your connection and try again.';
-        regErrorBanner.classList.remove('hidden');
-      } finally {
-        setRegistrationLoading(false);
-      }
+            setRegistrationLoading(true);
+      startRazorpayPayment(regPayload);
     });
+
+    function startRazorpayPayment(regPayload) {
+      const options = {
+        key: RAZORPAY_KEY_ID,
+        amount: Math.round(regPayload.finalPrice * 100), // Amount in paise
+        currency: "INR",
+        name: "Courseta",
+        description: `Course Registration: ${regPayload.courseName}`,
+        prefill: {
+          name: regPayload.userName,
+          email: regPayload.emailId,
+          contact: regPayload.mobNo
+        },
+        theme: { color: "#4f46e5" },
+        handler: async function (response) {
+          try {
+            const paidPayload = {
+              ...regPayload,
+              paymentStatus: "Paid",
+              razorpayPaymentId: response.razorpay_payment_id
+            };
+            await addDoc(getRegistrationsColRef(), paidPayload);
+            openSuccessModal(paidPayload);
+            registrationForm.reset();
+            clearReferralCode();
+          } catch (err) {
+            console.error("Failed to save registration:", err);
+            regErrorText.textContent = `Payment succeeded (ID: ${response.razorpay_payment_id}), but saving to database failed. Please contact support.`;
+            regErrorBanner.classList.remove("hidden");
+          } finally {
+            setRegistrationLoading(false);
+          }
+        },
+        modal: {
+          ondismiss: function () {
+            setRegistrationLoading(false);
+          }
+        }
+      };
+
+      const rzp = new Razorpay(options);
+
+      rzp.on("payment.failed", function (response) {
+        console.error("Payment failed:", response.error);
+        regErrorText.textContent = `Payment failed: ${response.error.description}`;
+        regErrorBanner.classList.remove("hidden");
+        setRegistrationLoading(false);
+      });
+
+      rzp.open();
+    }
 
     // =========================================================================
     // 10. PUBLIC LIVE ENROLLMENTS PANEL (PRIVACY-SAFE SUMMARY)
